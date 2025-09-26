@@ -5,6 +5,7 @@ using System.Security.Claims;
 using Elibrary.Api.Data;
 using Elibrary.Api.DTOs;
 using Elibrary.Api.Models;
+using Elibrary.Api.Services; // <-- add this
 
 namespace Elibrary.Api.Controllers;
 
@@ -14,7 +15,14 @@ public class BorrowsController : ControllerBase
 {
     private readonly AppDb _db;
     private readonly IConfiguration _cfg;
-    public BorrowsController(AppDb db, IConfiguration cfg) { _db = db; _cfg = cfg; }
+    private readonly EventLogger _events; // <-- add this
+
+    public BorrowsController(AppDb db, IConfiguration cfg, EventLogger events)
+    {
+        _db = db;
+        _cfg = cfg;
+        _events = events; // <-- add this
+    }
 
     private Guid CurrentUserId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
@@ -34,6 +42,7 @@ public class BorrowsController : ControllerBase
         return Ok(items);
     }
 
+    // ========== CREATE a borrow ==========
     [Authorize]
     [HttpPost]
     public async Task<IActionResult> Borrow(BorrowRequestDto dto)
@@ -60,6 +69,10 @@ public class BorrowsController : ControllerBase
         _db.Borrows.Add(borrow);
         book.AvailableCopies -= 1;
         await _db.SaveChangesAsync();
+
+        // 🔹 log the user action for recommendations
+        await _events.Log(uid, borrow.BookId, "borrow", 2.0);
+
         return Ok(borrow);
     }
 
@@ -75,11 +88,16 @@ public class BorrowsController : ControllerBase
         borrow.ReturnedAt = DateTime.UtcNow;
         borrow.Status = DateTime.UtcNow > borrow.DueAt ? "Overdue" : "Returned";
         borrow.Book.AvailableCopies += 1;
+
         await _db.SaveChangesAsync();
+
+        // 🔹 optional: log a return event (smaller/neutral weight)
+        await _events.Log(borrow.UserId, borrow.BookId, "return", 0.2);
+
         return Ok(borrow);
     }
 
-    // ✅ NEW: Renew an active borrow
+    // ✅ RENEW an active borrow
     [Authorize]
     [HttpPost("{id:guid}/renew")]
     public async Task<IActionResult> Renew(Guid id)
@@ -109,6 +127,9 @@ public class BorrowsController : ControllerBase
         borrow.LastRenewedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync();
+
+        // 🔹 log a renew event (mild positive signal)
+        await _events.Log(borrow.UserId, borrow.BookId, "renew", 0.5);
 
         return Ok(new
         {

@@ -6,8 +6,13 @@ using System.Text;
 using System.Text.Json.Serialization;
 using Elibrary.Api.Data;
 using Elibrary.Api.Models;
+using Elibrary.Api.Services;   // <-- for EventLogger
+
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddScoped<EventLogger>();
+
 
 // Controllers + JSON cycle handling
 builder.Services.AddControllers()

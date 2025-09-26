@@ -14,6 +14,8 @@ public class AppDb : DbContext
     public DbSet<Author> Authors => Set<Author>();
     public DbSet<AuthorFollow> AuthorFollows => Set<AuthorFollow>();
     public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<UserEvent> UserEvents => Set<UserEvent>();
+    public DbSet<Favorite> Favorites => Set<Favorite>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -54,5 +56,24 @@ public class AppDb : DbContext
 
         // Notifications
         b.Entity<Notification>().HasIndex(n => new { n.UserId, n.IsRead, n.CreatedAt });
+
+        // Favorites: unique per (user, book)
+        b.Entity<Favorite>().HasKey(f => new { f.UserId, f.BookId });
+
+        b.Entity<Favorite>()
+            .HasOne(f => f.User)
+            .WithMany()            // we don’t need to add a collection on User for now
+            .HasForeignKey(f => f.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        b.Entity<Favorite>()
+            .HasOne(f => f.Book)
+            .WithMany()            // likewise, no collection needed on Book
+            .HasForeignKey(f => f.BookId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        b.Entity<UserEvent>().HasIndex(x => new { x.UserId, x.BookId, x.Kind, x.At });
+
     }
+
 }

@@ -1,32 +1,168 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { listBooks } from "./api";
-import { listAuthors, followAuthor, unfollowAuthor, listFollows } from "./api";
+import {
+  listBooks,
+  favoriteIds,
+  listAuthors,
+  followAuthor,
+  unfollowAuthor,
+  listFollows,
+  recommendedForMe,
+} from "./api";
+import FavoriteButton from "./FavoriteButton";
+import { loadSettings } from "./settings-store";
 
-function metricRating(b) {
-  return b.averageRating ?? b.avgRating ?? b.rating ?? 0;
+/* ---------- helpers ---------- */
+const getAvg = (b) => b?.averageRating ?? b?.avgRating ?? b?.rating ?? 0;
+const asRating1 = (v) => (Number.isFinite(+v) ? (+v).toFixed(1) : "0.0");
+const borrowedApprox = (b) =>
+  Math.max(0, (b.totalCopies ?? 0) - (b.availableCopies ?? 0));
+
+/* ---------- tiny 5-star display (supports halves) ---------- */
+function StarRating({ value = 0 }) {
+  const v = Math.max(0, Math.min(5, Number(value) || 0));
+  const full = Math.floor(v);
+  const half = v - full >= 0.25 && v - full < 0.75 ? 1 : 0;
+  const extraFull = v - full >= 0.75 ? 1 : 0; // round up visually
+  const stars = new Array(5).fill(0).map((_, i) => {
+    const idx = i + 1;
+    let type = "empty";
+    if (idx <= full + extraFull) type = "full";
+    else if (idx === full + 1 && half) type = "half";
+    return type;
+  });
+
+  return (
+    <span
+      aria-label={`Rating ${asRating1(v)} out of 5`}
+      style={{ display: "inline-flex", gap: 2 }}
+    >
+      {stars.map((t, i) => (
+        <svg key={i} width="14" height="14" viewBox="0 0 24 24" aria-hidden>
+          {t === "full" && (
+            <path
+              fill="currentColor"
+              d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.62L12 2 9.19 8.62 2 9.24l5.46 4.73L5.82 21z"
+            />
+          )}
+          {t === "half" && (
+            <>
+              <path
+                fill="currentColor"
+                d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.62L12 2"
+              />
+              <path
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                d="M12 2 9.19 8.62 2 9.24l5.46 4.73L5.82 21 12 17.27"
+              />
+            </>
+          )}
+          {t === "empty" && (
+            <path
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              d="M12 2 9.19 8.62 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.62z"
+            />
+          )}
+        </svg>
+      ))}
+    </span>
+  );
 }
-function borrowedApprox(b) {
-  return Math.max(0, (b.totalCopies ?? 0) - (b.availableCopies ?? 0));
+
+/* ---------- horizontal row with chevrons (viewport-based scroll) ---------- */
+function Row({ title, books, favSet }) {
+  const scroller = useRef(null);
+  const scrollByViewport = (dir) => {
+    const el = scroller.current;
+    if (!el) return;
+    el.scrollBy({
+      left: dir * Math.round(el.clientWidth * 0.9),
+      behavior: "smooth",
+    });
+  };
+
+  if (!books || books.length === 0) return null;
+
+  return (
+    <section className="row-sec">
+      <div className="row-head">
+        <h3 style={{ margin: 0, flex: 1 }}>{title}</h3>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button
+            className="button secondary"
+            onClick={() => scrollByViewport(-1)}
+            aria-label="Scroll left"
+          >
+            ‹
+          </button>
+          <button
+            className="button secondary"
+            onClick={() => scrollByViewport(1)}
+            aria-label="Scroll right"
+          >
+            ›
+          </button>
+        </div>
+      </div>
+
+      <div ref={scroller} className="row-scroller">
+        {books.map((b) => (
+          <div key={b.id}>
+            <BookCard book={b} isFav={favSet.has(b.id)} />
+          </div>
+        ))}
+      </div>
+    </section>
+  );
 }
+
+/* ======================================================================= */
 
 export default function Home() {
   const [q, setQ] = useState("");
-  const [tab, setTab] = useState("Popular");
   const [books, setBooks] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // NEW: authors + follows for the right rail
+  // settings (read-only snapshot at mount)
+  const settings = useMemo(() => loadSettings(), []);
+
+  // recommendations
+  const [recs, setRecs] = useState([]);
+
+  // authors + follows (right rail)
   const [trendingAuthors, setTrendingAuthors] = useState([]);
   const [following, setFollowing] = useState([]);
 
-  // Load books (center feed)
+  // user's favorite book ids
+  const [favSet, setFavSet] = useState(new Set());
+
+  // Load personalized recommendations (if logged in + enabled)
+  useEffect(() => {
+    let ignore = false;
+    (async () => {
+      try {
+        if (settings.recs?.enabled && localStorage.getItem("token")) {
+          const res = await recommendedForMe(24);
+          if (!ignore) setRecs(res.items || []);
+        }
+      } catch {}
+    })();
+    return () => {
+      ignore = true;
+    };
+  }, [settings.recs?.enabled]);
+
+  // Load books
   useEffect(() => {
     let ignore = false;
     (async () => {
       setLoading(true);
       try {
-        const res = await listBooks({ page: 1, pageSize: 100, q });
+        const res = await listBooks({ page: 1, pageSize: 200, q });
         if (!ignore) setBooks(res.items ?? []);
       } finally {
         if (!ignore) setLoading(false);
@@ -37,14 +173,28 @@ export default function Home() {
     };
   }, [q]);
 
-  // NEW: Load authors + current follows (right rail)
+  // Load favorites
+  useEffect(() => {
+    let ignore = false;
+    (async () => {
+      try {
+        const ids = await favoriteIds();
+        if (!ignore) setFavSet(new Set(ids));
+      } catch {}
+    })();
+    return () => {
+      ignore = true;
+    };
+  }, []);
+
+  // Load authors + follows (right rail)
   useEffect(() => {
     let ignore = false;
     (async () => {
       try {
         const [authors, follows] = await Promise.all([
-          listAuthors(""), // { id, name, photoUrl, booksCount }
-          listFollows(), // array of followed author names
+          listAuthors(""),
+          listFollows(),
         ]);
         if (!ignore) {
           setTrendingAuthors(authors || []);
@@ -52,51 +202,32 @@ export default function Home() {
             (follows || []).map((n) => (n || "").trim().toLowerCase())
           );
         }
-      } catch {
-        /* ignore */
-      }
+      } catch {}
     })();
     return () => {
       ignore = true;
     };
   }, []);
 
-  const shown = useMemo(() => {
-    const arr = [...books];
-    if (tab === "Popular")
-      arr.sort((a, b) => metricRating(b) - metricRating(a));
-    if (tab === "Top")
-      arr.sort((a, b) => borrowedApprox(b) - borrowedApprox(a));
-    if (tab === "New")
-      arr.sort((a, b) => (b.publishedYear ?? 0) - (a.publishedYear ?? 0));
-    return arr.slice(0, 18);
-  }, [books, tab]);
-
-  // helpers for follows
-  const isFollowing = (name) =>
-    following.includes((name || "").trim().toLowerCase());
-  const toggleFollow = async (a) => {
-    try {
-      if (isFollowing(a.name)) {
-        await unfollowAuthor(a.id || a.name);
-        setFollowing((list) =>
-          list.filter((n) => n !== a.name.trim().toLowerCase())
-        );
-      } else {
-        await followAuthor(a.id || a.name);
-        setFollowing((list) => [...list, a.name.trim().toLowerCase()]);
-      }
-    } catch (e) {
-      alert(e?.message || "Failed to update follow.");
-    }
-  };
-
-  // pick top 5 authors by booksCount
-  const topAuthors = useMemo(() => {
-    return [...(trendingAuthors || [])]
-      .sort((a, b) => (b.booksCount ?? 0) - (a.booksCount ?? 0))
-      .slice(0, 5);
-  }, [trendingAuthors]);
+  /* ---------- row slices ---------- */
+  const popular = useMemo(
+    () => [...books].sort((a, b) => getAvg(b) - getAvg(a)).slice(0, 18),
+    [books]
+  );
+  const newReleases = useMemo(
+    () =>
+      [...books]
+        .sort((a, b) => (b.publishedYear ?? 0) - (a.publishedYear ?? 0))
+        .slice(0, 18),
+    [books]
+  );
+  const fromFollowedAuthors = useMemo(() => {
+    if (following.length === 0) return [];
+    const set = new Set(following);
+    return books
+      .filter((b) => set.has((b.author || "").trim().toLowerCase()))
+      .slice(0, 18);
+  }, [books, following]);
 
   return (
     <div className="layout">
@@ -109,8 +240,12 @@ export default function Home() {
           <a className="chip chip-active">Home</a>
           <a className="chip">Discover</a>
           <a className="chip">Bookmark</a>
-          <a className="chip">Settings</a>
-          <a className="chip">Help</a>
+          <Link to="/settings" className="chip">
+            Settings
+          </Link>
+          <Link className="chip" to="/help">
+            Help
+          </Link>
         </nav>
       </aside>
 
@@ -124,26 +259,28 @@ export default function Home() {
           <div className="avatar" />
         </header>
 
-        <section className="tabs">
-          {["Popular", "Top", "New"].map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={"chip " + (tab === t ? "chip-active" : "")}
-            >
-              {t === "Top" ? "Top Selling" : t}
-            </button>
-          ))}
-        </section>
-
         {loading ? (
           <p className="muted">Loading…</p>
         ) : (
-          <div className="grid">
-            {shown.map((b) => (
-              <BookCard key={b.id} book={b} />
-            ))}
-          </div>
+          <>
+            {/* Netflix-style rows */}
+            {settings.rows?.recs && recs.length > 0 && (
+              <Row title="Recommended for you" books={recs} favSet={favSet} />
+            )}
+            {settings.rows?.popular && (
+              <Row title="Popular" books={popular} favSet={favSet} />
+            )}
+            {settings.rows?.new && (
+              <Row title="New releases" books={newReleases} favSet={favSet} />
+            )}
+            {settings.rows?.following && fromFollowedAuthors.length > 0 && (
+              <Row
+                title="From authors you follow"
+                books={fromFollowedAuthors}
+                favSet={favSet}
+              />
+            )}
+          </>
         )}
       </main>
 
@@ -151,9 +288,31 @@ export default function Home() {
         <section className="panel">
           <h3>Trending Authors</h3>
           <TrendingAuthors
-            authors={topAuthors}
+            authors={[...(trendingAuthors || [])]
+              .sort((a, b) => (b.booksCount ?? 0) - (a.booksCount ?? 0))
+              .slice(0, 5)}
             following={following}
-            onToggle={toggleFollow}
+            onToggle={async (a) => {
+              try {
+                const isFollowing = following.includes(
+                  (a.name || "").trim().toLowerCase()
+                );
+                if (isFollowing) {
+                  await unfollowAuthor(a.id || a.name);
+                  setFollowing((list) =>
+                    list.filter((n) => n !== a.name.trim().toLowerCase())
+                  );
+                } else {
+                  await followAuthor(a.id || a.name);
+                  setFollowing((list) => [
+                    ...list,
+                    a.name.trim().toLowerCase(),
+                  ]);
+                }
+              } catch (e) {
+                alert(e?.message || "Failed to update follow.");
+              }
+            }}
           />
         </section>
       </aside>
@@ -161,13 +320,15 @@ export default function Home() {
   );
 }
 
-function BookCard({ book }) {
+/* ---------- Card ---------- */
+function BookCard({ book, isFav }) {
   const detailsTo = `/books/${book.id}`;
   const authorTo = `/author/${encodeURIComponent(book.author || "Unknown")}`;
+  const avg = getAvg(book);
 
   return (
     <div className="card book">
-      {/* Cover → Book details */}
+      <FavoriteButton bookId={book.id} initial={!!isFav} size="icon" />
       <Link
         to={detailsTo}
         className="cover"
@@ -178,7 +339,6 @@ function BookCard({ book }) {
         aria-label={`Open ${book.title}`}
       />
       <div className="meta">
-        {/* Title → Book details */}
         <Link
           to={detailsTo}
           style={{ textDecoration: "none", color: "inherit" }}
@@ -188,23 +348,27 @@ function BookCard({ book }) {
           </div>
         </Link>
 
-        {/* Author → Author page */}
         <div className="author">
           <Link to={authorTo} style={{ textDecoration: "none" }}>
             {book.author || "Unknown"}
           </Link>
         </div>
 
-        <div className="sub">
-          ⭐ {(book.averageRating ?? 0).toFixed?.(1) ?? 0} ·{" "}
-          {book.publishedYear ?? "—"}
+        {/* stars + numeric + year */}
+        <div
+          className="sub"
+          style={{ display: "flex", alignItems: "center", gap: 6 }}
+        >
+          <StarRating value={avg} />
+          <span>{asRating1(avg)}</span>
+          <span>· {book.publishedYear ?? "—"}</span>
         </div>
       </div>
     </div>
   );
 }
 
-// NEW: uses listAuthors results (photo + booksCount) and real follow/unfollow
+/* ---------- Right rail authors ---------- */
 function TrendingAuthors({ authors, following, onToggle }) {
   const isFollowing = (name) =>
     following.includes((name || "").trim().toLowerCase());

@@ -24,6 +24,18 @@ import Author from "./author.jsx";
 import AdminBooks from "./admin-books.jsx";
 import AdminAuthors from "./admin-authors.jsx";
 import Profile from "./profile.jsx";
+import AdminDashboard from "./admin-dashboard";
+import AdminLayout from "./admin-layout";
+import Help from "./help.jsx";
+import Discover from "./discover.jsx";
+
+// NEW: admin users pages
+import AdminUsers from "./admin-users";
+import AdminUserDetails from "./admin-user-details";
+
+// NEW: settings page + helpers
+import Settings from "./settings.jsx";
+import { loadSettings, applyTheme, applyCompact } from "./settings-store";
 
 /* ---------- Nav ---------- */
 function Nav({ user, onLogout }) {
@@ -34,8 +46,14 @@ function Nav({ user, onLogout }) {
         <NavLink to="/" end className="navlink">
           Home
         </NavLink>
+        <NavLink to="/discover" className="navlink">
+          Discover
+        </NavLink>
         <NavLink to="/books" className="navlink">
           Books
+        </NavLink>
+        <NavLink to="/settings" className="navlink">
+          Settings
         </NavLink>
         {user && (
           <NavLink to="/my-borrows" className="navlink">
@@ -48,7 +66,7 @@ function Nav({ user, onLogout }) {
           </NavLink>
         )}
         {user?.role === "Admin" && (
-          <NavLink to="/admin/books" className="navlink">
+          <NavLink to="/admin" className="navlink">
             Admin
           </NavLink>
         )}
@@ -96,7 +114,9 @@ function NotificationBell() {
         const res = await listNotifications(true);
         setUnread(res.length || 0);
       } catch {}
-      tm = setTimeout(tick, 30000);
+      const { notifications } = loadSettings();
+      const sec = Math.max(10, notifications?.pollSeconds || 30);
+      tm = setTimeout(tick, sec * 1000);
     };
     tick();
     return () => clearTimeout(tm);
@@ -239,6 +259,13 @@ export default function App() {
   const [user, setUser] = useState(null);
   const nav = useNavigate();
 
+  // Apply appearance from settings at boot
+  useEffect(() => {
+    const s = loadSettings();
+    applyTheme(s.theme);
+    applyCompact(s.compact);
+  }, []);
+
   useEffect(() => {
     const token = localStorage.getItem("token");
     if (!token) return;
@@ -263,9 +290,6 @@ export default function App() {
         {/* Full-bleed Home */}
         <Route path="/" element={<Home />} />
 
-        {/* Admin redirect */}
-        <Route path="/admin" element={<Navigate to="/admin/books" replace />} />
-
         {/* Centered pages */}
         <Route
           path="/books"
@@ -275,6 +299,23 @@ export default function App() {
             </Container>
           }
         />
+        <Route
+          path="/discover"
+          element={
+            <Container>
+              <Discover />
+            </Container>
+          }
+        />
+        <Route
+          path="/help"
+          element={
+            <Container>
+              <Help />
+            </Container>
+          }
+        />
+
         <Route
           path="/books/:id"
           element={
@@ -305,32 +346,32 @@ export default function App() {
           }
         />
 
+        {/* Admin area */}
         <Route
-          path="/admin/books"
+          path="/admin"
+          element={<Navigate to="/admin/overview" replace />}
+        />
+        <Route
+          path="/admin/*"
           element={
             user?.role === "Admin" ? (
               <Container>
-                <AdminBooks />
+                <AdminLayout />
               </Container>
             ) : (
               <Navigate to="/login" replace />
             )
           }
-        />
-        <Route
-          path="/admin/authors"
-          element={
-            user?.role === "Admin" ? (
-              <Container>
-                <AdminAuthors />
-              </Container>
-            ) : (
-              <Navigate to="/login" replace />
-            )
-          }
-        />
+        >
+          <Route path="overview" element={<AdminDashboard />} />
+          <Route path="users" element={<AdminUsers />} />
+          <Route path="users/:id" element={<AdminUserDetails />} />
+          <Route path="books" element={<AdminBooks />} />
+          <Route path="authors" element={<AdminAuthors />} />
+          <Route path="*" element={<Navigate to="/admin/overview" replace />} />
+        </Route>
 
-        {/* NEW: Profile page */}
+        {/* Profile */}
         <Route
           path="/me"
           element={
@@ -344,6 +385,17 @@ export default function App() {
           }
         />
 
+        {/* Settings */}
+        <Route
+          path="/settings"
+          element={
+            <Container>
+              <Settings />
+            </Container>
+          }
+        />
+
+        {/* Auth */}
         <Route
           path="/login"
           element={

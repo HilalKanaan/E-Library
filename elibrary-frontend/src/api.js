@@ -223,3 +223,94 @@ export async function getMyProfile(){
   return r.json();
 }
 
+/* ========== Favorites (single source of truth) ========== */
+export async function favoriteIds() {
+  const r = await fetch(`${API}/api/favorites/ids`, { headers: headers(false) });
+  if (!r.ok) throw new Error('favorite ids failed');
+  return r.json(); // -> ["guid", ...]
+}
+
+export async function addFavorite(bookId) {
+  const r = await fetch(`${API}/api/favorites/${bookId}`, {
+    method: 'POST',
+    headers: headers(false), // no JSON body, so no Content-Type needed
+  });
+  if (!r.ok) throw new Error('add favorite failed');
+  return true;
+}
+
+export async function removeFavorite(bookId) {
+  const r = await fetch(`${API}/api/favorites/${bookId}`, {
+    method: 'DELETE',
+    headers: headers(false),
+  });
+  if (!r.ok) throw new Error('remove favorite failed');
+  return true;
+}
+
+export async function listFavorites(page = 1, pageSize = 24) {
+  const r = await fetch(`${API}/api/favorites?page=${page}&pageSize=${pageSize}`, {
+    headers: headers(false),
+  });
+  if (!r.ok) throw new Error('list favorites failed');
+  return r.json(); // -> { items, total, page, pageSize }
+}
+
+export async function adminOverview(days = 30){
+  const r = await fetch(`${API}/api/admin/overview?days=${days}`, {
+    headers: headers(false)
+  });
+  if(!r.ok) throw new Error('admin overview failed');
+  return r.json();
+}
+
+// --- Admin Users ---
+export async function adminListUsers(q = "", page = 1, pageSize = 20){
+  const qs = new URLSearchParams({ q, page, pageSize }).toString();
+  const r = await fetch(`${API}/api/admin/users?${qs}`, { headers: headers(false) });
+  if(!r.ok) throw new Error("admin list users failed");
+  return r.json();
+}
+
+export async function adminGetUser(id){
+  const r = await fetch(`${API}/api/admin/users/${id}`, { headers: headers(false) });
+  if(!r.ok) throw new Error("admin get user failed");
+  return r.json();
+}
+
+export async function recommendedForMe(take = 24){
+  const r = await fetch(`${API}/api/recommendations/me?take=${take}`, {
+    headers: headers(false)
+  });
+  if(!r.ok) throw new Error('recs failed'); 
+  return r.json(); // { items: [...] }
+}
+
+// --- Discover (real API) ---
+export async function discoverTrending(limit = 24, days = 7){
+  const r = await fetch(`${API}/api/discover/trending?limit=${limit}&days=${days}`, { headers: headers(false) });
+  if(!r.ok) throw new Error('discover trending failed');
+  return r.json(); // -> { title, items }
+}
+export async function discoverNew(limit = 24){
+  const r = await fetch(`${API}/api/discover/new?limit=${limit}`, { headers: headers(false) });
+  if(!r.ok) throw new Error('discover new failed');
+  return r.json();
+}
+export async function discoverMostReviewed(limit = 24, days = 30){
+  const r = await fetch(`${API}/api/discover/most-reviewed?limit=${limit}&days=${days}`, { headers: headers(false) });
+  if(!r.ok) throw new Error('discover most-reviewed failed');
+  return r.json();
+}
+export async function discoverUnderrated(limit = 24, minRating = 4.3, maxReviews = 20){
+  const r = await fetch(`${API}/api/discover/underrated?limit=${limit}&minRating=${minRating}&maxReviews=${maxReviews}`, { headers: headers(false) });
+  if(!r.ok) throw new Error('discover underrated failed');
+  return r.json();
+}
+export async function discoverGenres(){
+  const r = await fetch(`${API}/api/discover/genres`, { headers: headers(false) });
+  if(!r.ok) throw new Error('discover genres failed');
+  return r.json(); // -> ["Classic","History",...]
+}
+
+

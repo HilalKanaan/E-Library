@@ -1,11 +1,16 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { getMyProfile } from "./api";
+import { getMyProfile, listFavorites } from "./api";
 
 export default function Profile() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
+
+  // favorites state
+  const [favItems, setFavItems] = useState([]);
+  const [favTotal, setFavTotal] = useState(0);
+  const [favPage, setFavPage] = useState(1);
 
   useEffect(() => {
     let ignore = false;
@@ -25,6 +30,25 @@ export default function Profile() {
       ignore = true;
     };
   }, []);
+
+  // load favorites whenever page increments
+  useEffect(() => {
+    let ignore = false;
+    (async () => {
+      try {
+        const d = await listFavorites(favPage, 24);
+        if (!ignore) {
+          setFavItems((prev) => [...prev, ...d.items]);
+          setFavTotal(d.total || 0);
+        }
+      } catch {
+        // ignore favorites errors so profile still loads
+      }
+    })();
+    return () => {
+      ignore = true;
+    };
+  }, [favPage]);
 
   if (loading)
     return (
@@ -114,6 +138,57 @@ export default function Profile() {
             <small className="muted">No badges yet.</small>
           )}
         </div>
+      </div>
+
+      {/* FAVORITES */}
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Favorites</h3>
+        {favItems.length === 0 ? (
+          <small className="muted">You haven’t added any favorites yet.</small>
+        ) : (
+          <>
+            <div
+              className="grid"
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill,minmax(180px,1fr))",
+                gap: 12,
+              }}
+            >
+              {favItems.map((b) => (
+                <Link
+                  key={b.bookId}
+                  to={`/books/${b.bookId}`}
+                  className="card"
+                  style={{ padding: 10 }}
+                >
+                  <div
+                    className="cover"
+                    style={{
+                      height: 220,
+                      borderRadius: 12,
+                      backgroundImage: `url(${b.coverUrl || ""})`,
+                    }}
+                  />
+                  <div style={{ marginTop: 8, fontWeight: 600 }}>{b.title}</div>
+                  <div className="muted" style={{ fontSize: 13 }}>
+                    {b.authorName}
+                  </div>
+                </Link>
+              ))}
+            </div>
+            {favItems.length < favTotal && (
+              <div style={{ marginTop: 12 }}>
+                <button
+                  className="button secondary"
+                  onClick={() => setFavPage((p) => p + 1)}
+                >
+                  Load more
+                </button>
+              </div>
+            )}
+          </>
+        )}
       </div>
     </div>
   );

@@ -1,6 +1,15 @@
 import React, { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { getBookDetails, listReviews, upsertReview } from "./api.js";
+import {
+  getBookDetails,
+  listReviews,
+  upsertReview,
+  // favorites + borrow helpers
+  favoriteIds,
+  addFavorite,
+  removeFavorite,
+  borrow as borrowApi, // <-- keep only this
+} from "./api.js";
 
 function Stars({ value }) {
   const full = Math.round(value || 0);
@@ -21,16 +30,42 @@ export default function BookDetails({ user }) {
   const [comment, setComment] = useState("");
   const [msg, setMsg] = useState("");
 
+  // favorites/borrow UI state
+  const [isFav, setIsFav] = useState(false);
+  const [favBusy, setFavBusy] = useState(false);
+  const [borrowBusy, setBorrowBusy] = useState(false);
+  const [borrowMsg, setBorrowMsg] = useState("");
+
+  // load book + reviews
   const load = async () => {
     const b = await getBookDetails(id);
     setBook(b);
     const r = await listReviews(id);
     setReviews(r);
   };
+
+  // initial fetch
   useEffect(() => {
     load();
   }, [id]);
 
+  // load initial favorite state (derived from ids)
+  useEffect(() => {
+    let ignore = false;
+    (async () => {
+      try {
+        const ids = await favoriteIds();
+        if (!ignore) setIsFav(ids.includes(id));
+      } catch {
+        /* ignore */
+      }
+    })();
+    return () => {
+      ignore = true;
+    };
+  }, [id]);
+
+  // review submit
   const submit = async (e) => {
     e.preventDefault();
     setMsg("");
@@ -43,6 +78,43 @@ export default function BookDetails({ user }) {
       setMsg("Failed to save review (are you logged in?)");
     }
   };
+
+  // toggle favorite
+  async function toggleFav() {
+    if (favBusy) return;
+    setFavBusy(true);
+    try {
+      if (isFav) {
+        await removeFavorite(id);
+        setIsFav(false);
+      } else {
+        await addFavorite(id);
+        setIsFav(true);
+      }
+    } finally {
+      setFavBusy(false);
+    }
+  }
+
+  // borrow from details
+  async function onBorrow() {
+    if (borrowBusy) return;
+    setBorrowMsg("");
+    setBorrowBusy(true);
+    try {
+      const res = await borrowApi(id); // <-- call the one you export
+      const due = res?.dueDate
+        ? new Date(res.dueDate).toLocaleDateString()
+        : "";
+      setBorrowMsg(due ? `Borrowed! Due on ${due}.` : "Borrowed!");
+    } catch (e) {
+      setBorrowMsg(
+        typeof e === "string" ? e : e?.message || "Could not borrow"
+      );
+    } finally {
+      setBorrowBusy(false);
+    }
+  }
 
   if (!book) return <div className="card">Loading…</div>;
 
@@ -59,7 +131,39 @@ export default function BookDetails({ user }) {
           }}
         />
         <div>
-          <h2 style={{ marginBottom: 6 }}>{book.title}</h2>
+          {/* Title row + actions */}
+          <div
+            className="row"
+            style={{
+              justifyContent: "space-between",
+              alignItems: "start",
+              gap: 12,
+            }}
+          >
+            <h2 style={{ marginBottom: 6 }}>{book.title}</h2>
+            <div className="row" style={{ gap: 8 }}>
+              <button
+                onClick={toggleFav}
+                disabled={favBusy}
+                className={`button ${isFav ? "" : "secondary"}`}
+                title={isFav ? "Remove from favorites" : "Add to favorites"}
+                aria-label={
+                  isFav ? "Remove from favorites" : "Add to favorites"
+                }
+              >
+                {isFav ? "♥ Favorited" : "♡ Favorite"}
+              </button>
+              <button
+                onClick={onBorrow}
+                disabled={borrowBusy}
+                className="button"
+                title="Borrow this book"
+              >
+                {borrowBusy ? "Borrowing…" : "Borrow"}
+              </button>
+            </div>
+          </div>
+
           <div className="row" style={{ gap: 20 }}>
             <div>
               <b>Author:</b> {book.author}
@@ -72,6 +176,11 @@ export default function BookDetails({ user }) {
               <small>({book.reviewsCount || 0})</small>
             </div>
           </div>
+          {borrowMsg && (
+            <div style={{ marginTop: 8 }}>
+              <small>{borrowMsg}</small>
+            </div>
+          )}
           {book.description && (
             <p style={{ marginTop: 8 }}>{book.description}</p>
           )}

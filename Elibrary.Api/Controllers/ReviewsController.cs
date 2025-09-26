@@ -5,6 +5,7 @@ using Elibrary.Api.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Elibrary.Api.Services; // <-- for EventLogger
 
 namespace Elibrary.Api.Controllers;
 
@@ -13,7 +14,13 @@ namespace Elibrary.Api.Controllers;
 public class ReviewsController : ControllerBase
 {
     private readonly AppDb _db;
-    public ReviewsController(AppDb db) => _db = db;
+    private readonly EventLogger _events; // <-- add
+
+    public ReviewsController(AppDb db, EventLogger events)
+    {
+        _db = db;
+        _events = events;
+    }
 
     // Upsert: one review per user per book
     [Authorize]
@@ -21,6 +28,7 @@ public class ReviewsController : ControllerBase
     public async Task<IActionResult> Upsert(ReviewCreateDto dto)
     {
         if (dto.Rating < 1 || dto.Rating > 5) return BadRequest("Rating must be 1..5");
+
         var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
         var bookExists = await _db.Books.AnyAsync(b => b.Id == dto.BookId);
@@ -28,6 +36,8 @@ public class ReviewsController : ControllerBase
 
         var existing = await _db.Reviews
             .SingleOrDefaultAsync(r => r.UserId == userId && r.BookId == dto.BookId);
+
+        var weight = 2.0 * (dto.Rating / 5.0); // stronger for higher ratings
 
         if (existing is null)
         {
@@ -40,6 +50,10 @@ public class ReviewsController : ControllerBase
             };
             _db.Reviews.Add(review);
             await _db.SaveChangesAsync();
+
+            // 🔹 log create-review event
+            await _events.Log(userId, dto.BookId, "review", weight);
+
             return Ok(new { review.Id, review.Rating, review.Comment, review.CreatedAt });
         }
         else
@@ -48,6 +62,10 @@ public class ReviewsController : ControllerBase
             existing.Comment = string.IsNullOrWhiteSpace(dto.Comment) ? null : dto.Comment!.Trim();
             existing.UpdatedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync();
+
+            // 🔹 log update-review event (same kind; you can rename to "review_update" if you prefer)
+            await _events.Log(userId, dto.BookId, "review", weight);
+
             return Ok(new { existing.Id, existing.Rating, existing.Comment, existing.CreatedAt });
         }
     }
@@ -57,6 +75,7 @@ public class ReviewsController : ControllerBase
     public async Task<IActionResult> ListForBook(Guid bookId)
     {
         var data = await _db.Reviews
+            .AsNoTracking()
             .Where(r => r.BookId == bookId)
             .OrderByDescending(r => r.CreatedAt)
             .Select(r => new ReviewItemDto(

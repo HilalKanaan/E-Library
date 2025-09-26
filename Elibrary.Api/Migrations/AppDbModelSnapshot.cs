@@ -170,6 +170,24 @@ namespace Elibrary.Api.Migrations
                     b.ToTable("Borrows");
                 });
 
+            modelBuilder.Entity("Elibrary.Api.Models.Favorite", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("BookId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("UserId", "BookId");
+
+                    b.HasIndex("BookId");
+
+                    b.ToTable("Favorites");
+                });
+
             modelBuilder.Entity("Elibrary.Api.Models.Notification", b =>
                 {
                     b.Property<Guid>("Id")
@@ -285,6 +303,36 @@ namespace Elibrary.Api.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("Elibrary.Api.Models.UserEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("At")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("BookId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("Weight")
+                        .HasColumnType("REAL");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "BookId", "Kind", "At");
+
+                    b.ToTable("UserEvents");
+                });
+
             modelBuilder.Entity("Elibrary.Api.Models.AuthorFollow", b =>
                 {
                     b.HasOne("Elibrary.Api.Models.Author", "Author")
@@ -324,6 +372,25 @@ namespace Elibrary.Api.Migrations
 
                     b.HasOne("Elibrary.Api.Models.User", "User")
                         .WithMany("Borrows")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Book");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Elibrary.Api.Models.Favorite", b =>
+                {
+                    b.HasOne("Elibrary.Api.Models.Book", "Book")
+                        .WithMany()
+                        .HasForeignKey("BookId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Elibrary.Api.Models.User", "User")
+                        .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
