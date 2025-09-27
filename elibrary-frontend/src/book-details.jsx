@@ -4,11 +4,11 @@ import {
   getBookDetails,
   listReviews,
   upsertReview,
-  // favorites + borrow helpers
   favoriteIds,
   addFavorite,
   removeFavorite,
-  borrow as borrowApi, // <-- keep only this
+  borrow as borrowApi,
+  borrowStatus,
 } from "./api.js";
 
 function Stars({ value }) {
@@ -22,6 +22,18 @@ function Stars({ value }) {
   );
 }
 
+function fmtDate(d) {
+  try {
+    return new Date(d).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+  } catch {
+    return "";
+  }
+}
+
 export default function BookDetails({ user }) {
   const { id } = useParams();
   const [book, setBook] = useState(null);
@@ -30,43 +42,55 @@ export default function BookDetails({ user }) {
   const [comment, setComment] = useState("");
   const [msg, setMsg] = useState("");
 
-  // favorites/borrow UI state
   const [isFav, setIsFav] = useState(false);
   const [favBusy, setFavBusy] = useState(false);
   const [borrowBusy, setBorrowBusy] = useState(false);
   const [borrowMsg, setBorrowMsg] = useState("");
 
-  // load book + reviews
-  const load = async () => {
+  const [status, setStatus] = useState({ borrowed: false, borrow: null });
+
+  async function load() {
     const b = await getBookDetails(id);
     setBook(b);
     const r = await listReviews(id);
     setReviews(r);
-  };
+  }
 
-  // initial fetch
   useEffect(() => {
     load();
   }, [id]);
 
-  // load initial favorite state (derived from ids)
   useEffect(() => {
     let ignore = false;
     (async () => {
       try {
         const ids = await favoriteIds();
         if (!ignore) setIsFav(ids.includes(id));
-      } catch {
-        /* ignore */
-      }
+      } catch {}
     })();
     return () => {
       ignore = true;
     };
   }, [id]);
 
-  // review submit
-  const submit = async (e) => {
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        if (!user) {
+          if (alive) setStatus({ borrowed: false, borrow: null });
+          return;
+        }
+        const s = await borrowStatus(id);
+        if (alive) setStatus(s);
+      } catch {}
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [id, user]);
+
+  async function submit(e) {
     e.preventDefault();
     setMsg("");
     try {
@@ -77,9 +101,8 @@ export default function BookDetails({ user }) {
     } catch {
       setMsg("Failed to save review (are you logged in?)");
     }
-  };
+  }
 
-  // toggle favorite
   async function toggleFav() {
     if (favBusy) return;
     setFavBusy(true);
@@ -96,27 +119,36 @@ export default function BookDetails({ user }) {
     }
   }
 
-  // borrow from details
   async function onBorrow() {
-    if (borrowBusy) return;
+    if (borrowBusy || status.borrowed || (book?.availableCopies ?? 0) <= 0)
+      return;
     setBorrowMsg("");
     setBorrowBusy(true);
     try {
-      const res = await borrowApi(id); // <-- call the one you export
-      const due = res?.dueDate
-        ? new Date(res.dueDate).toLocaleDateString()
-        : "";
-      setBorrowMsg(due ? `Borrowed! Due on ${due}.` : "Borrowed!");
+      const res = await borrowApi(id);
+      const dueAt = res?.dueAt || res?.dueDate || null;
+      setBorrowMsg(dueAt ? `Borrowed! Due on ${fmtDate(dueAt)}.` : "Borrowed!");
+      const s = await borrowStatus(id);
+      setStatus(s);
+      // refresh book to update availableCopies immediately
+      await load();
     } catch (e) {
-      setBorrowMsg(
-        typeof e === "string" ? e : e?.message || "Could not borrow"
-      );
+      const text = e?.message || "Could not borrow";
+      setBorrowMsg(text);
+      try {
+        const s = await borrowStatus(id);
+        setStatus(s);
+      } catch {}
     } finally {
       setBorrowBusy(false);
     }
   }
 
   if (!book) return <div className="card">Loading…</div>;
+
+  const available = (book.availableCopies ?? 0) > 0;
+  const copiesLeft = Math.max(0, book.availableCopies ?? 0);
+  const totalCopies = book.totalCopies ?? 0;
 
   return (
     <div className="card">
@@ -127,7 +159,7 @@ export default function BookDetails({ user }) {
           className="cover"
           style={{
             borderRadius: 12,
-            backgroundImage: `url(${book.coverUrl || ""})`,
+            backgroundImage: `url("${book.coverUrl || ""}")`,
           }}
         />
         <div>
@@ -155,16 +187,29 @@ export default function BookDetails({ user }) {
               </button>
               <button
                 onClick={onBorrow}
-                disabled={borrowBusy}
+                disabled={borrowBusy || status.borrowed || !available}
                 className="button"
-                title="Borrow this book"
+                title={
+                  status.borrowed
+                    ? "Already borrowed"
+                    : available
+                    ? "Borrow this book"
+                    : "Unavailable"
+                }
               >
-                {borrowBusy ? "Borrowing…" : "Borrow"}
+                {status.borrowed
+                  ? "Borrowed"
+                  : !available
+                  ? "Unavailable"
+                  : borrowBusy
+                  ? "Borrowing…"
+                  : "Borrow"}
               </button>
             </div>
           </div>
 
-          <div className="row" style={{ gap: 20 }}>
+          {/* Meta row */}
+          <div className="row" style={{ gap: 20, flexWrap: "wrap" }}>
             <div>
               <b>Author:</b> {book.author}
             </div>
@@ -175,12 +220,40 @@ export default function BookDetails({ user }) {
               <b>Rating:</b> <Stars value={book.avgRating || 0} />{" "}
               <small>({book.reviewsCount || 0})</small>
             </div>
+            {/* Availability indicator */}
+            <div>
+              <b>Availability:</b>{" "}
+              <span
+                className="badge"
+                style={{
+                  background: available
+                    ? "rgba(46, 204, 113, .15)"
+                    : "rgba(231, 76, 60, .15)",
+                  color: available ? "#2ecc71" : "#e74c3c",
+                  border: "1px solid",
+                  borderColor: available
+                    ? "rgba(46, 204, 113, .35)"
+                    : "rgba(231, 76, 60, .35)",
+                }}
+              >
+                {available ? "Available" : "Not available"} · {copiesLeft} /{" "}
+                {totalCopies}
+              </span>
+            </div>
           </div>
+
+          {status.borrowed && status.borrow?.dueAt && (
+            <div style={{ marginTop: 8 }}>
+              <span className="badge">Due {fmtDate(status.borrow.dueAt)}</span>
+            </div>
+          )}
+
           {borrowMsg && (
             <div style={{ marginTop: 8 }}>
               <small>{borrowMsg}</small>
             </div>
           )}
+
           {book.description && (
             <p style={{ marginTop: 8 }}>{book.description}</p>
           )}

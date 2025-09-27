@@ -11,11 +11,11 @@ import {
 } from "./api";
 import FavoriteButton from "./FavoriteButton";
 
-/* ------- tiny helpers (same as in Home) ------- */
+/* ------- helpers ------- */
 const getAvg = (b) => b?.averageRating ?? b?.avgRating ?? b?.rating ?? 0;
 const asRating1 = (v) => (Number.isFinite(+v) ? (+v).toFixed(1) : "0.0");
 
-/* ------- star visuals (same as Home) ------- */
+/* ------- star visuals ------- */
 function StarRating({ value = 0 }) {
   const v = Math.max(0, Math.min(5, Number(value) || 0));
   const full = Math.floor(v);
@@ -69,7 +69,7 @@ function StarRating({ value = 0 }) {
 }
 
 /* ------- horizontal row ------- */
-function Row({ title, books, favSet }) {
+function Row({ title, books, favSet, onSeeAll }) {
   const scroller = useRef(null);
   const byViewport = (dir) => {
     const el = scroller.current;
@@ -86,6 +86,11 @@ function Row({ title, books, favSet }) {
       <div className="row-head" style={{ gap: 8, alignItems: "center" }}>
         <h3 style={{ margin: 0, flex: 1 }}>{title}</h3>
         <div style={{ display: "flex", gap: 8 }}>
+          {onSeeAll && (
+            <button className="button secondary" onClick={onSeeAll}>
+              See all
+            </button>
+          )}
           <button
             className="button secondary"
             onClick={() => byViewport(-1)}
@@ -192,13 +197,79 @@ export default function Discover() {
   useEffect(() => {
     let ignore = false;
     (async () => {
-      const [g, f] = await Promise.all([
-        discoverGenres(),
-        favoriteIds().catch(() => []),
-      ]);
-      if (!ignore) {
-        setGenres(g || []);
-        setFavSet(new Set(f || []));
+      try {
+        const [g, f] = await Promise.all([
+          discoverGenres().catch(() => []), // safe if BE not implemented
+          favoriteIds().catch(() => []),
+        ]);
+        if (!ignore) {
+          setGenres(g || []);
+          setFavSet(new Set(f || []));
+        }
+      } catch {}
+    })();
+    return () => {
+      ignore = true;
+    };
+  }, []);
+
+  // helper: compute editorial rows locally (fallback)
+  async function computeEditorialFallback() {
+    const res = await listBooks({ page: 1, pageSize: 400 });
+    const all = res.items || [];
+    const byRating = [...all].sort((a, b) => getAvg(b) - getAvg(a));
+    const byYear = [...all].sort(
+      (a, b) => (b.publishedYear ?? 0) - (a.publishedYear ?? 0)
+    );
+    const byReviews = [...all].sort(
+      (a, b) => (b.reviewsCount ?? 0) - (a.reviewsCount ?? 0)
+    );
+    const underrated = [...all]
+      .filter((b) => getAvg(b) >= 4.2 && (b.reviewsCount ?? 0) <= 20)
+      .sort((a, b) => getAvg(b) - getAvg(a));
+
+    return {
+      trending: byRating.slice(0, 18),
+      newest: byYear.slice(0, 18),
+      mostReviewed: byReviews.slice(0, 18),
+      underrated: underrated.slice(0, 18),
+    };
+  }
+
+  // load editorial rows (prefer BE, fallback to client compute)
+  useEffect(() => {
+    let ignore = false;
+    (async () => {
+      try {
+        const [t, n, mr, u] = await Promise.all([
+          discoverTrending(18).catch(() => null),
+          discoverNew(18).catch(() => null),
+          discoverMostReviewed(18).catch(() => null),
+          discoverUnderrated(18).catch(() => null),
+        ]);
+
+        // if any are missing or empty, compute locally
+        if (
+          !t?.items?.length ||
+          !n?.items?.length ||
+          !mr?.items?.length ||
+          !u?.items?.length
+        ) {
+          const local = await computeEditorialFallback();
+          if (!ignore) setRows(local);
+        } else {
+          if (!ignore)
+            setRows({
+              trending: t.items,
+              newest: n.items,
+              mostReviewed: mr.items,
+              underrated: u.items,
+            });
+        }
+      } catch {
+        // complete fallback path
+        const local = await computeEditorialFallback();
+        if (!ignore) setRows(local);
       }
     })();
     return () => {
@@ -206,46 +277,44 @@ export default function Discover() {
     };
   }, []);
 
-  // load home rows (temporary sources)
-  useEffect(() => {
-    let ignore = false;
-    (async () => {
-      const [t, n, mr, u] = await Promise.all([
-        discoverTrending(18),
-        discoverNew(18),
-        discoverMostReviewed(18),
-        discoverUnderrated(18),
-      ]);
-      if (!ignore)
-        setRows({
-          trending: t.items,
-          newest: n.items,
-          mostReviewed: mr.items,
-          underrated: u.items,
-        });
-    })();
-    return () => {
-      ignore = true;
-    };
-  }, []);
-
-  // “See all” shelf based on filters
-  const loadShelf = async (title) => {
+  // “See all” shelf based on filters (and optional preset)
+  const loadShelf = async (title, preset = null) => {
     setShelf((s) => ({ ...s, title, loading: true }));
+
+    // base: list all that match filter panel
     const res = await listBooks({
       page: 1,
-      pageSize: 200,
+      pageSize: 600,
       q: "",
       genre: activeGenre || undefined,
       availableOnly,
     });
-    // client filter year (until we add BE filter)
     let items = res.items || [];
+
+    // client-side year filter (until BE filter exists)
     items = items.filter(
       (b) =>
         (b.publishedYear ?? yearMin) >= yearMin &&
         (b.publishedYear ?? yearMax) <= yearMax
     );
+
+    // optional preset sorts
+    if (preset === "trending") {
+      items = items.sort((a, b) => getAvg(b) - getAvg(a));
+    } else if (preset === "newest") {
+      items = items.sort(
+        (a, b) => (b.publishedYear ?? 0) - (a.publishedYear ?? 0)
+      );
+    } else if (preset === "mostReviewed") {
+      items = items.sort(
+        (a, b) => (b.reviewsCount ?? 0) - (a.reviewsCount ?? 0)
+      );
+    } else if (preset === "underrated") {
+      items = items
+        .filter((b) => getAvg(b) >= 4.2 && (b.reviewsCount ?? 0) <= 20)
+        .sort((a, b) => getAvg(b) - getAvg(a));
+    }
+
     setShelf({ title, items, loading: false });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -369,10 +438,30 @@ export default function Discover() {
         )}
 
         {/* Editorial rows */}
-        <Row title="Trending this week" books={rows.trending} favSet={favSet} />
-        <Row title="New & noteworthy" books={rows.newest} favSet={favSet} />
-        <Row title="Most reviewed" books={rows.mostReviewed} favSet={favSet} />
-        <Row title="Underrated gems" books={rows.underrated} favSet={favSet} />
+        <Row
+          title="Trending this week"
+          books={rows.trending}
+          favSet={favSet}
+          onSeeAll={() => loadShelf("Trending this week — all", "trending")}
+        />
+        <Row
+          title="New & noteworthy"
+          books={rows.newest}
+          favSet={favSet}
+          onSeeAll={() => loadShelf("New & noteworthy — all", "newest")}
+        />
+        <Row
+          title="Most reviewed"
+          books={rows.mostReviewed}
+          favSet={favSet}
+          onSeeAll={() => loadShelf("Most reviewed — all", "mostReviewed")}
+        />
+        <Row
+          title="Underrated gems"
+          books={rows.underrated}
+          favSet={favSet}
+          onSeeAll={() => loadShelf("Underrated gems — all", "underrated")}
+        />
       </main>
     </div>
   );

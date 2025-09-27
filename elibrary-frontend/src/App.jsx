@@ -28,6 +28,7 @@ import AdminDashboard from "./admin-dashboard";
 import AdminLayout from "./admin-layout";
 import Help from "./help.jsx";
 import Discover from "./discover.jsx";
+import Bookmark from "./bookmark.jsx";
 
 // NEW: admin users pages
 import AdminUsers from "./admin-users";
@@ -299,14 +300,8 @@ export default function App() {
             </Container>
           }
         />
-        <Route
-          path="/discover"
-          element={
-            <Container>
-              <Discover />
-            </Container>
-          }
-        />
+        <Route path="/bookmark" element={<Bookmark />} />
+        <Route path="/discover" element={<Discover />} />
         <Route
           path="/help"
           element={

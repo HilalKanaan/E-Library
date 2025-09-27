@@ -27,8 +27,8 @@ public class BorrowsController : ControllerBase
     private Guid CurrentUserId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
     int MaxActiveBorrows => int.Parse(_cfg["Borrowing:MaxActive"] ?? "5");
-    int DaysLoan => int.Parse(_cfg["Borrowing:LoanDays"] ?? "14");
-    int MaxRenewals => int.Parse(_cfg["Borrowing:MaxRenewals"] ?? "2");
+    int DaysLoan        => int.Parse(_cfg["Borrowing:LoanDays"] ?? "14");
+    int MaxRenewals     => int.Parse(_cfg["Borrowing:MaxRenewals"] ?? "2");
 
     [Authorize]
     [HttpGet("me")]
@@ -42,12 +42,43 @@ public class BorrowsController : ControllerBase
         return Ok(items);
     }
 
+    // 🔎 Borrow status for current user & specific book
+    [Authorize]
+    [HttpGet("status/{bookId:guid}")]
+    public async Task<IActionResult> GetStatus(Guid bookId)
+    {
+        var uid = CurrentUserId;
+
+        var active = await _db.Borrows
+            .Where(b => b.UserId == uid && b.BookId == bookId && b.ReturnedAt == null)
+            .Select(b => new
+            {
+                b.Id,
+                b.BorrowedAt,
+                b.DueAt
+            })
+            .FirstOrDefaultAsync();
+
+        return Ok(new
+        {
+            borrowed = active != null,
+            borrow = active // null if not borrowed
+        });
+    }
+
     // ========== CREATE a borrow ==========
     [Authorize]
     [HttpPost]
     public async Task<IActionResult> Borrow(BorrowRequestDto dto)
     {
         var uid = CurrentUserId;
+
+        // hard stop: user already has an active borrow for this book
+        var alreadyBorrowed = await _db.Borrows.AnyAsync(b =>
+            b.UserId == uid && b.BookId == dto.BookId && b.ReturnedAt == null);
+
+        if (alreadyBorrowed)
+            return Conflict(new { message = "You already have an active borrow for this book." });
 
         var activeCount = await _db.Borrows.CountAsync(b => b.UserId == uid && b.ReturnedAt == null);
         if (activeCount >= MaxActiveBorrows) return BadRequest("Borrow limit reached.");
@@ -70,7 +101,7 @@ public class BorrowsController : ControllerBase
         book.AvailableCopies -= 1;
         await _db.SaveChangesAsync();
 
-        // 🔹 log the user action for recommendations
+        // log the user action for recommendations
         await _events.Log(uid, borrow.BookId, "borrow", 2.0);
 
         return Ok(borrow);
@@ -91,7 +122,7 @@ public class BorrowsController : ControllerBase
 
         await _db.SaveChangesAsync();
 
-        // 🔹 optional: log a return event (smaller/neutral weight)
+        // optional: log a return event (smaller/neutral weight)
         await _events.Log(borrow.UserId, borrow.BookId, "return", 0.2);
 
         return Ok(borrow);
@@ -128,7 +159,7 @@ public class BorrowsController : ControllerBase
 
         await _db.SaveChangesAsync();
 
-        // 🔹 log a renew event (mild positive signal)
+        // log a renew event (mild positive signal)
         await _events.Log(borrow.UserId, borrow.BookId, "renew", 0.5);
 
         return Ok(new

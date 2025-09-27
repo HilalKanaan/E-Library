@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, NavLink } from "react-router-dom";
 import {
   listBooks,
   favoriteIds,
@@ -15,8 +15,6 @@ import { loadSettings } from "./settings-store";
 /* ---------- helpers ---------- */
 const getAvg = (b) => b?.averageRating ?? b?.avgRating ?? b?.rating ?? 0;
 const asRating1 = (v) => (Number.isFinite(+v) ? (+v).toFixed(1) : "0.0");
-const borrowedApprox = (b) =>
-  Math.max(0, (b.totalCopies ?? 0) - (b.availableCopies ?? 0));
 
 /* ---------- tiny 5-star display (supports halves) ---------- */
 function StarRating({ value = 0 }) {
@@ -73,7 +71,7 @@ function StarRating({ value = 0 }) {
   );
 }
 
-/* ---------- horizontal row with chevrons (viewport-based scroll) ---------- */
+/* ---------- horizontal row with chevrons ---------- */
 function Row({ title, books, favSet }) {
   const scroller = useRef(null);
   const scrollByViewport = (dir) => {
@@ -237,9 +235,24 @@ export default function Home() {
           className="nav"
           style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}
         >
-          <a className="chip chip-active">Home</a>
-          <a className="chip">Discover</a>
-          <a className="chip">Bookmark</a>
+          <NavLink
+            to="/"
+            end
+            className={({ isActive }) =>
+              `chip ${isActive ? "chip-active" : ""}`
+            }
+          >
+            Home
+          </NavLink>
+          <NavLink
+            to="/discover"
+            className={({ isActive }) =>
+              `chip ${isActive ? "chip-active" : ""}`
+            }
+          >
+            Discover
+          </NavLink>
+
           <Link to="/settings" className="chip">
             Settings
           </Link>
@@ -263,7 +276,6 @@ export default function Home() {
           <p className="muted">Loading…</p>
         ) : (
           <>
-            {/* Netflix-style rows */}
             {settings.rows?.recs && recs.length > 0 && (
               <Row title="Recommended for you" books={recs} favSet={favSet} />
             )}
@@ -354,7 +366,6 @@ function BookCard({ book, isFav }) {
           </Link>
         </div>
 
-        {/* stars + numeric + year */}
         <div
           className="sub"
           style={{ display: "flex", alignItems: "center", gap: 6 }}
